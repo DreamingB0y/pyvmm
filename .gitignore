@@ -1,0 +1,49 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and package output
+.venv/
+venv/
+dist/
+*.egg-info/
+
+# Editors and local tooling
+.idea/
+.codeflicker/
+.agents/
+.codex/
+*.swp
+*~
+
+# Local Linux source trees and build output
+/build/
+/linux-*/
+/linux-*.tar.*
+
+# Generated guest images and debugging symbols. Keep only reproducible configs
+# and the directory documentation in Git.
+/artifacts/*
+!/artifacts/README.md
+!/artifacts/*.config
+
+# Runtime output and local launch helpers
+/logs/*
+!/logs/.gitkeep
+*.log
+/cmd.sh
+/pyvmm.zip
+
+# Credentials must never be committed
+*_key
+*_key.pub
+id_rsa*
+id_ed25519*
+*.pem
+*.key

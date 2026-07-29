@@ -1,0 +1,36 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python: pyvmm run",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pyvmm",
+            "args": [
+                "run",
+                "--kernel",
+                "${workspaceFolder}/artifacts/bzImage-6.18.40",
+                "--initrd",
+                "${workspaceFolder}/artifacts/initramfs-6.18.40.cpio",
+                "--vmlinux",
+                "${workspaceFolder}/artifacts/vmlinux-6.18.40",
+                "--memory",
+                "256M",
+                "--append",
+                "console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200n8 nosmp noapic acpi=off pci=off rdinit=/init panic=-1 ip=192.168.254.2::192.168.254.1:255.255.255.0:pyvmm:eth0:off",
+                "--tap",
+                "pyvmm-test0",
+                "--mac",
+                "52:54:00:12:34:56",
+                "--gdbserver"
+                //"--vm-exit-log",
+                // "${workspaceFolder}/logs/vm_exits.log"
+            ],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}/src"
+            }
+        }
+    ]
+}
