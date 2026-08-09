@@ -119,7 +119,7 @@ class VirtioNet:
             values = {
                 0x000: 0x74726976,
                 0x004: 2,
-                0x008: 1,
+                0x008: 1,  # 标识是virtio net
                 0x00C: 0x5059564D,
                 0x010: (DEVICE_FEATURES >> (32 * self._device_features_select)) & 0xFFFFFFFF,
                 0x034: QUEUE_SIZE if self._queue_select < len(self._queues) else 0,

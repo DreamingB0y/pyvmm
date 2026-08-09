@@ -17,7 +17,7 @@
                 "--memory",
                 "256M",
                 "--append",
-                "console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200n8 nosmp noapic acpi=off pci=off rdinit=/init panic=-1 ip=192.168.254.2::192.168.254.1:255.255.255.0:pyvmm:eth0:off",
+                "console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200n8 nosmp noapic acpi=off pci=off rdinit=/init panic=-1 nokaslr ip=192.168.254.2::192.168.254.1:255.255.255.0:pyvmm:eth0:off",
                 "--tap",
                 "pyvmm-test0",
                 "--mac",

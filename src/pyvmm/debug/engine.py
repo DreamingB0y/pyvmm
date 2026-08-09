@@ -78,7 +78,12 @@ class Debugger:
 
     def single_step(self) -> None:
         self._require_paused()
-        debug = self._debug_configuration(KVM_GUESTDBG_SINGLESTEP)
+        # An x86 execution breakpoint traps before its instruction executes.
+        # Keeping DR7 enabled while single-stepping from that stop would hit
+        # the same breakpoint again, leaving RIP unchanged forever.  The
+        # single-step trap is sufficient to stop after one instruction, so
+        # temporarily omit hardware breakpoints and restore them afterwards.
+        debug = KvmGuestDebug(control=KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_SINGLESTEP)
         self.machine.vcpu.set_guest_debug(debug)
         self.machine.resume()
         if not self.machine.wait_for_state(VmState.PAUSED, timeout=5):
