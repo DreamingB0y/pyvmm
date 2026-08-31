@@ -1,4 +1,4 @@
-"""x86 debug-register breakpoint bookkeeping."""
+"""x86 breakpoint bookkeeping."""
 
 from dataclasses import dataclass
 
@@ -7,3 +7,9 @@ from dataclasses import dataclass
 class HardwareBreakpoint:
     slot: int
     address_gva: int
+
+
+@dataclass(frozen=True, slots=True)
+class SoftwareBreakpoint:
+    address_gva: int
+    original_byte: int

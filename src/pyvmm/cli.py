@@ -7,12 +7,14 @@ import errno
 import os
 import platform
 import selectors
+import socket
 import sys
 import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
 
+from .backends.tcp_serial import TcpSerialBackend
 from .config import VmConfig, parse_mac_address, parse_memory_size
 from .debug.gdbserver import GdbServer
 from .errors import ConfigurationError, PyVmmError
@@ -62,6 +64,16 @@ def _mac_argument(value: str) -> bytes:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _shell_port_argument(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("shell port must be an integer") from exc
+    if not 1 <= port <= 65533:
+        raise argparse.ArgumentTypeError("shell port must be between 1 and 65533")
+    return port
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pyvmm", description="A small Linux/KVM VMM")
     parser.add_argument("--debug", action="store_true", help="show tracebacks for errors")
@@ -87,6 +99,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="enter an interactive BusyBox shell in L2 instead of rebooting it",
     )
     nested_initramfs.add_argument("--output", required=True, type=Path)
+    shell = subcommands.add_parser("shell", help="connect a terminal to a TCP guest shell")
+    shell.add_argument("--host", default="127.0.0.1")
+    shell.add_argument("--port", required=True, type=_shell_port_argument)
     run = subcommands.add_parser("run", help="direct-boot a Linux bzImage")
     run.add_argument("--kernel", required=True, type=Path)
     run.add_argument("--initrd", type=Path)
@@ -138,6 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=1234,
         metavar="PORT",
         help="GDB server port (default: 1234)",
+    )
+    run.add_argument(
+        "--shell-port",
+        type=_shell_port_argument,
+        metavar="PORT",
+        help="expose ttyS1..ttyS3 on loopback TCP ports PORT..PORT+2",
     )
     return parser
 
@@ -206,6 +227,36 @@ def _relay_terminal(machine: Machine, terminal: _Terminal, stopped: threading.Ev
             machine.uart.receive(incoming)
 
 
+def connect_shell(host: str, port: int) -> int:
+    """Relay one host terminal to a TCP-backed guest UART in raw mode."""
+    try:
+        connection = socket.create_connection((host, port), timeout=5)
+    except OSError as exc:
+        raise PyVmmError(f"cannot connect to guest shell at {host}:{port}: {exc}") from exc
+    connection.settimeout(None)
+    with connection, _Terminal(), selectors.DefaultSelector() as selector:
+        selector.register(connection, selectors.EVENT_READ)
+        selector.register(sys.stdin, selectors.EVENT_READ)
+        while True:
+            for key, _events in selector.select():
+                if key.fileobj is connection:
+                    content = connection.recv(4096)
+                    if not content:
+                        return 0
+                    sys.stdout.buffer.write(content)
+                    sys.stdout.buffer.flush()
+                    continue
+                content = os.read(sys.stdin.fileno(), 4096)
+                if not content:
+                    return 0
+                escape = content.find(b"\x1d")
+                if escape >= 0:
+                    if escape:
+                        connection.sendall(content[:escape])
+                    return 0
+                connection.sendall(content)
+
+
 def _feed_serial_markers(
     tail: bytearray, markers: tuple[bytes, ...], content: bytes
 ) -> bytes | None:
@@ -225,6 +276,12 @@ def run_machine(arguments: argparse.Namespace) -> int:
         raise ConfigurationError("nested test timeout must be positive")
     if arguments.nested_test and arguments.gdbserver:
         raise ConfigurationError("--nested-test cannot be combined with --gdbserver")
+    if (
+        arguments.gdbserver
+        and arguments.shell_port is not None
+        and arguments.shell_port <= arguments.gdb_port <= arguments.shell_port + 2
+    ):
+        raise ConfigurationError("GDB port overlaps the guest shell port range")
     options: dict[str, object] = {
         "kernel": arguments.kernel,
         "initrd": arguments.initrd,
@@ -259,13 +316,36 @@ def run_machine(arguments: argparse.Namespace) -> int:
                 nested_test_failed.set()
 
     with ExitStack() as stack:
+        shell_backends: list[TcpSerialBackend] = []
+        if arguments.shell_port is not None:
+            for offset in range(3):
+                shell_backends.append(
+                    stack.enter_context(
+                        TcpSerialBackend.listen("127.0.0.1", arguments.shell_port + offset)
+                    )
+                )
         vm_exit_log = None
         if arguments.vm_exit_log is not None:
             vm_exit_log = stack.enter_context(
                 arguments.vm_exit_log.open("w", encoding="utf-8", buffering=256 << 10)
             )
-        machine = stack.enter_context(Machine(config, serial_output, vm_exit_log))
+        machine = stack.enter_context(
+            Machine(
+                config,
+                serial_output,
+                vm_exit_log,
+                tuple(backend.write for backend in shell_backends),
+            )
+        )
         machine.initialize()
+        for index, (backend, uart) in enumerate(
+            zip(shell_backends, machine.uarts[1:], strict=True), start=1
+        ):
+            backend.start(uart.receive)
+            print(
+                f"pyvmm: guest ttyS{index} listening on 127.0.0.1:{backend.port}",
+                file=sys.stderr,
+            )
 
         if arguments.gdbserver:
             # Park the vCPU at the guest entry point (real-mode cs:ip = 0x10200)
@@ -354,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"wrote {arguments.output}")
             return 0
+        if arguments.command == "shell":
+            return connect_shell(arguments.host, arguments.port)
         return run_machine(arguments)
     except (PyVmmError, OSError) as exc:
         if arguments.debug:

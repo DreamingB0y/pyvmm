@@ -87,7 +87,10 @@ class Machine:
         config: VmConfig,
         serial_output: "SerialOutput | None" = None,
         vm_exit_log: TextIO | None = None,
+        extra_serial_outputs: tuple["SerialOutput", ...] = (),
     ) -> None:
+        if len(extra_serial_outputs) > 3:
+            raise PyVmmError("at most three additional serial ports are supported")
         self.config = config
         self._vm_exit_log = vm_exit_log
         self.state = VmState.CREATED
@@ -110,8 +113,24 @@ class Machine:
         self.io_bus = IoBus()
         self.mmio_bus = MmioBus()
         self.network: VirtioNet | None = None
-        self.uart = Uart16550(output=serial_output, irq=self._uart_irq)
-        self.io_bus.register(0x3F8, 8, self.uart)
+        self._uart_irq_lock = threading.Lock()
+        self._uart_irq_sources: dict[int, set[int]] = {3: set(), 4: set()}
+        uart_layout = ((0x3F8, 4), (0x2F8, 3), (0x3E8, 4), (0x2E8, 3))
+        outputs = (serial_output, *extra_serial_outputs)
+        self.uarts: list[Uart16550] = []
+        for index, ((base_port, irq), output) in enumerate(
+            zip(uart_layout, outputs, strict=False)
+        ):
+            uart = Uart16550(
+                base_port=base_port,
+                output=output,
+                irq=lambda asserted, index=index, irq=irq: self._uart_irq(
+                    index, irq, asserted
+                ),
+            )
+            self.uarts.append(uart)
+            self.io_bus.register(base_port, 8, uart)
+        self.uart = self.uarts[0]
         self.io_bus.register(0x70, 2, RtcCmos())
         self.io_bus.register(0x60, 1, I8042(self.shutdown))
         self.io_bus.register(0x64, 1, I8042(self.shutdown))
@@ -395,9 +414,15 @@ class Machine:
         else:
             raise VmExitError(f"unknown KVM I/O direction {vm_exit.direction}")
 
-    def _uart_irq(self, is_asserted: bool) -> None:
-        if self._vm is not None:
-            self._vm.set_irq_line(4, is_asserted)
+    def _uart_irq(self, source: int, irq: int, is_asserted: bool) -> None:
+        with self._uart_irq_lock:
+            sources = self._uart_irq_sources[irq]
+            if is_asserted:
+                sources.add(source)
+            else:
+                sources.discard(source)
+            if self._vm is not None:
+                self._vm.set_irq_line(irq, bool(sources))
 
     def _network_irq(self, is_asserted: bool) -> None:
         if self._vm is not None:

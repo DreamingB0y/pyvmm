@@ -23,7 +23,7 @@ Python VMM -> KVM -> Linux bzImage setup -> start_kernel -> /init -> BusyBox she
 - 8250 串口输入输出
 - KVM in-kernel irqchip 和 PIT
 - 暂停、继续、寄存器及内存读取
-- 单步和硬件断点
+- 单步、软件断点和硬件断点
 - 内核 ELF 符号解析
 - 可选的单队列 VirtIO-MMIO 网卡和 Linux TAP 后端
 - 可选的 KVM VMX/SVM 嵌套虚拟化（L1 可运行 L2 Guest）
@@ -65,6 +65,33 @@ python -m pyvmm run \
 / # dmesg
 / # cat /proc/cpuinfo
 ```
+
+## 多个 Guest shell（无需 Guest 网络）
+
+使用项目生成的新 initramfs 时，`--shell-port` 会把三个附加串口映射到仅监听
+宿主回环地址的连续 TCP 端口：
+
+```bash
+PYTHONPATH=src python3 -m pyvmm run \
+  --kernel artifacts/bzImage-6.18.40 \
+  --initrd artifacts/initramfs-6.18.40.cpio \
+  --shell-port 2323
+```
+
+主终端仍连接 `ttyS0`。另外三个宿主终端分别执行：
+
+```bash
+PYTHONPATH=src python3 -m pyvmm shell --port 2323  # ttyS1
+PYTHONPATH=src python3 -m pyvmm shell --port 2324  # ttyS2
+PYTHONPATH=src python3 -m pyvmm shell --port 2325  # ttyS3
+```
+
+连接命令会把宿主终端切换到 raw 模式，避免本地回显重复以及 BusyBox 光标位置查询
+被当作普通输入。按 `Ctrl-]` 断开连接并恢复终端设置。
+
+该功能不使用 TAP、Guest IP 或 telnetd。每个端口同一时间只接受一个客户端，断开后
+可以重新连接。自定义 initramfs 需要自行在 `ttyS1`、`ttyS2`、`ttyS3` 上启动 shell
+或 getty；`pyvmm build-initramfs` 生成的镜像已经包含该配置。
 
 ## 可选网络
 

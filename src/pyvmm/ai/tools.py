@@ -34,7 +34,7 @@ class DebugTools:
     def resume(self) -> None:
         self.policy.require(Action.RESUME)
         self._audit(Action.RESUME, {})
-        self.machine.resume()
+        self.debugger.continue_execution()
 
     def single_step(self) -> None:
         self.policy.require(Action.SINGLE_STEP)

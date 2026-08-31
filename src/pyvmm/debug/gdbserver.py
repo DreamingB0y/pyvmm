@@ -55,7 +55,8 @@ class GdbServer:
         self.debugger = Debugger(machine)
         self.host = host
         self.port = port
-        self._breakpoint_slots: dict[int, int] = {}
+        self._hardware_breakpoint_slots: dict[int, int] = {}
+        self._software_breakpoints: set[int] = set()
         self._target_xml = _target_description()
 
     @staticmethod
@@ -138,9 +139,6 @@ class GdbServer:
         self.machine.vcpu.set_regs(regs)
         return b"OK"
 
-    def _continue(self) -> None:
-        self.machine.resume()
-
     def _wait_for_stop(self, connection: socket.socket) -> bytes | None:
         """Wait for a guest stop while still accepting GDB's asynchronous Ctrl-C."""
         while self.machine.state is VmState.RUNNING:
@@ -161,10 +159,15 @@ class GdbServer:
                         raise
                 if not self.machine.wait_for_state(VmState.PAUSED, timeout=5):
                     raise PyVmmError("vCPU did not pause after GDB interrupt")
+                if self.debugger.prepare_stop():
+                    return b"S05"
                 return b"S02"
             # Ignore acknowledgements and other out-of-band bytes while the
             # target is running. RSP commands are only valid after a stop.
-        return b"S05" if self.machine.state is VmState.PAUSED else b"W00"
+        if self.machine.state is VmState.PAUSED:
+            self.debugger.prepare_stop()
+            return b"S05"
+        return b"W00"
 
     def _step(self) -> bytes:
         self.debugger.single_step()
@@ -226,22 +229,36 @@ class GdbServer:
             return int(value).to_bytes(bitsize // 8, "little").hex().encode(), False
         if packet.startswith(b"m"):
             address_text, size_text = packet[1:].split(b",", 1)
-            content = self.debugger.read_virtual_memory(int(address_text, 16), int(size_text, 16))
+            content = self.debugger.read_virtual_memory_without_breakpoints(
+                int(address_text, 16), int(size_text, 16)
+            )
             return content.hex().encode(), False
-        if packet.startswith(b"Z1,") or packet.startswith(b"Z0,"):
+        if packet.startswith(b"Z0,"):
             address = int(packet.split(b",", 2)[1], 16)
-            if address not in self._breakpoint_slots:
-                breakpoint = self.debugger.add_breakpoint(address)
-                self._breakpoint_slots[address] = breakpoint.slot
+            if address not in self._software_breakpoints:
+                self.debugger.add_software_breakpoint(address)
+                self._software_breakpoints.add(address)
             return b"OK", False
-        if packet.startswith(b"z1,") or packet.startswith(b"z0,"):
+        if packet.startswith(b"z0,"):
             address = int(packet.split(b",", 2)[1], 16)
-            slot = self._breakpoint_slots.pop(address, None)
+            if address in self._software_breakpoints:
+                self.debugger.remove_software_breakpoint(address)
+                self._software_breakpoints.remove(address)
+            return b"OK", False
+        if packet.startswith(b"Z1,"):
+            address = int(packet.split(b",", 2)[1], 16)
+            if address not in self._hardware_breakpoint_slots:
+                breakpoint = self.debugger.add_breakpoint(address)
+                self._hardware_breakpoint_slots[address] = breakpoint.slot
+            return b"OK", False
+        if packet.startswith(b"z1,"):
+            address = int(packet.split(b",", 2)[1], 16)
+            slot = self._hardware_breakpoint_slots.pop(address, None)
             if slot is not None:
                 self.debugger.remove_breakpoint(slot)
             return b"OK", False
         if packet == b"c" or self._is_continue(packet):
-            self._continue()
+            self.debugger.continue_execution()
             return None, False
         if packet == b"s" or self._is_step(packet):
             return self._step(), False

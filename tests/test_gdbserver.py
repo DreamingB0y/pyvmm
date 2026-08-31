@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pyvmm.debug.gdbserver import GdbServer, encode_packet
 from pyvmm.machine import VmState
@@ -42,3 +42,31 @@ class GdbServerTests(unittest.TestCase):
             response = server._wait_for_stop(connection)  # type: ignore[arg-type]
         self.assertEqual(response, b"S02")
         self.assertIs(machine.state, VmState.PAUSED)
+
+    def test_gdb_software_and_hardware_breakpoints_use_distinct_backends(self) -> None:
+        server = GdbServer(_FakeMachine())  # type: ignore[arg-type]
+        server.debugger = Mock()
+        server.debugger.add_breakpoint.return_value.slot = 2
+
+        self.assertEqual(server._dispatch(b"Z0,1234,1"), (b"OK", False))
+        server.debugger.add_software_breakpoint.assert_called_once_with(0x1234)
+        server.debugger.add_breakpoint.assert_not_called()
+
+        self.assertEqual(server._dispatch(b"Z1,5678,1"), (b"OK", False))
+        server.debugger.add_breakpoint.assert_called_once_with(0x5678)
+
+        self.assertEqual(server._dispatch(b"z0,1234,1"), (b"OK", False))
+        server.debugger.remove_software_breakpoint.assert_called_once_with(0x1234)
+        self.assertEqual(server._dispatch(b"z1,5678,1"), (b"OK", False))
+        server.debugger.remove_breakpoint.assert_called_once_with(2)
+
+    def test_gdb_memory_reads_hide_inserted_software_breakpoints(self) -> None:
+        server = GdbServer(_FakeMachine())  # type: ignore[arg-type]
+        server.debugger = Mock()
+        server.debugger.read_virtual_memory_without_breakpoints.return_value = b"\x90"
+
+        response, should_close = server._dispatch(b"m1234,1")
+
+        self.assertEqual(response, b"90")
+        self.assertFalse(should_close)
+        server.debugger.read_virtual_memory_without_breakpoints.assert_called_once_with(0x1234, 1)

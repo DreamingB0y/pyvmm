@@ -257,6 +257,7 @@ MVP 根文件系统是内存文件系统，关机后修改不持久化。
 - `read_registers()`；
 - `read_physical_memory()`；
 - `single_step()`；
+- x86 `INT3` 软件执行断点；
 - x86 硬件执行断点；
 - 从 `vmlinux` 查找符号地址。
 

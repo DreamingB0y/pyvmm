@@ -19,6 +19,20 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertEqual(str(arguments.vm_exit_log), "vm-exits.log")
 
+    def test_shell_port_argument(self) -> None:
+        arguments = build_parser().parse_args(
+            ["run", "--kernel", "bzImage", "--shell-port", "2323"]
+        )
+        self.assertEqual(arguments.shell_port, 2323)
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(
+                ["run", "--kernel", "bzImage", "--shell-port", "65534"]
+            )
+
+        shell = build_parser().parse_args(["shell", "--port", "2323"])
+        self.assertEqual(shell.host, "127.0.0.1")
+        self.assertEqual(shell.port, 2323)
+
     def test_network_arguments(self) -> None:
         arguments = build_parser().parse_args(
             ["run", "--kernel", "bzImage", "--tap", "tap0", "--mac", "02:00:00:00:00:01"]

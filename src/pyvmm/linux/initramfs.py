@@ -16,6 +16,15 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
 hostname pyvmm
 printf 'nameserver 223.5.5.5\nnameserver 1.1.1.1\n' > /etc/resolv.conf
+for tty in ttyS1 ttyS2 ttyS3; do
+    if [ -c /dev/$tty ]; then
+        setsid sh -c "
+            exec </dev/$tty >/dev/$tty 2>&1
+            echo PYVMM_TEST: SHELL_READY $tty
+            exec cttyhack sh
+        " &
+    fi
+done
 exec </dev/ttyS0 >/dev/ttyS0 2>&1
 echo PYVMM_TEST: INIT_STARTED
 echo PYVMM_TEST: SHELL_READY

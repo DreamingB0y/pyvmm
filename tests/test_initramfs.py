@@ -52,6 +52,8 @@ class InitramfsTests(unittest.TestCase):
             self.assertIn(b"bin/setsid\0", archive)
             self.assertIn(b"bin/cttyhack\0", archive)
             self.assertIn(b"exec /bin/setsid /bin/cttyhack /bin/sh", archive)
+            self.assertIn(b"for tty in ttyS1 ttyS2 ttyS3", archive)
+            self.assertIn(b"exec cttyhack sh", archive)
 
     def test_nested_archive_contains_vmm_l2_and_markers(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
